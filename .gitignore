@@ -1,0 +1,5 @@
+# iVentoy 二进制由 scripts/fetch-iventoy.sh 从官方发布页下载，不随仓库分发（遵循其 EULA）
+app/iventoy/
+*.fpk
+*.tar.gz
+.DS_Store

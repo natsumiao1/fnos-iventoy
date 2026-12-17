@@ -1,0 +1,12 @@
+#!/bin/bash
+
+APP_DIR="${TRIM_APPDEST}/iventoy"
+VAR_DIR="${TRIM_PKGVAR:-/tmp/iventoy}"
+
+rm -f "$VAR_DIR/iso_path"
+
+if [ -f "$APP_DIR/iventoy.sh" ]; then
+  chmod +x "$APP_DIR/iventoy.sh" "$APP_DIR/lib/iventoy" 2>/dev/null || true
+fi
+
+exit 0

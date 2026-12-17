@@ -1,0 +1,16 @@
+{
+  ".url": {
+    "fnos-iventoy.main": {
+      "title": "fnOS iVentoy",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "http",
+      "port": "26000",
+      "url": "/",
+      "allUsers": false,
+      "control": {
+        "accessPerm": "readonly"
+      }
+    }
+  }
+}

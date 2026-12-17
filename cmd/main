@@ -1,0 +1,157 @@
+#!/bin/bash
+
+APP_DIR="${TRIM_APPDEST}/iventoy"
+VAR_DIR="${TRIM_PKGVAR:-/tmp/iventoy}"
+RUNTIME_DIR="${VAR_DIR}/runtime"
+PID_FILE="/var/run/iventoy.pid"
+PROXY_PID_FILE="/var/run/fnos-iventoy-proxy.pid"
+START_LOG="${VAR_DIR}/start.log"
+
+log_msg() {
+  echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$START_LOG" 2>/dev/null || true
+}
+
+fail() {
+  echo "$1" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+  exit 1
+}
+
+# 从用户在“应用设置 → 授权目录”中配置的路径里选择 ISO 目录。
+# TRIM_DATA_ACCESSIBLE_PATHS 由 fnOS 提供，多个路径用冒号分隔。
+get_iso_path() {
+  local old_ifs="$IFS"
+  local p first=""
+  IFS=':'
+  for p in ${TRIM_DATA_ACCESSIBLE_PATHS:-}; do
+    p="${p%/}"
+    [ -n "$p" ] || continue
+    [ -n "$first" ] || first="$p"
+    if [ -d "$p" ]; then
+      IFS="$old_ifs"
+      printf '%s' "$p"
+      return 0
+    fi
+  done
+  IFS="$old_ifs"
+  if [ -n "$first" ]; then
+    printf '%s' "$first"
+    return 0
+  fi
+  return 1
+}
+
+iventoy_pid() {
+  local pid
+  [ -f "$PID_FILE" ] || return 1
+  pid="$(tr -d '[:space:]' < "$PID_FILE" 2>/dev/null)"
+  [ -n "$pid" ] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  if [ -e "/proc/$pid/exe" ]; then
+    readlink -f "/proc/$pid/exe" 2>/dev/null | grep -q '/iventoy$' || return 1
+  fi
+  printf '%s' "$pid"
+}
+
+stop_legacy_proxy() {
+  local pid
+  [ -f "$PROXY_PID_FILE" ] || return 0
+  pid="$(tr -d '[:space:]' < "$PROXY_PID_FILE" 2>/dev/null)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    kill -TERM "$pid" 2>/dev/null || true
+    sleep 1
+    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+  fi
+  rm -f "$PROXY_PID_FILE"
+}
+
+prepare_runtime() {
+  local iso_path="$1"
+  mkdir -p "$RUNTIME_DIR" "$VAR_DIR/data" "$VAR_DIR/log/history" "$VAR_DIR/log/client" "$VAR_DIR/user/tftproot"
+
+  # Seed default data/user files on first run.
+  if [ ! -f "$VAR_DIR/data/iventoy.dat" ] && [ -d "$APP_DIR/data" ]; then
+    cp -an "$APP_DIR/data/." "$VAR_DIR/data/" 2>/dev/null || true
+  fi
+  if [ -d "$APP_DIR/user" ]; then
+    cp -an "$APP_DIR/user/." "$VAR_DIR/user/" 2>/dev/null || true
+  fi
+
+  ln -sfn "$APP_DIR/lib" "$RUNTIME_DIR/lib"
+  ln -sfn "$APP_DIR/driver" "$RUNTIME_DIR/driver"
+  ln -sfn "$APP_DIR/doc" "$RUNTIME_DIR/doc"
+  ln -sfn "$APP_DIR/version.txt" "$RUNTIME_DIR/version.txt"
+  ln -sfn "$VAR_DIR/data" "$RUNTIME_DIR/data"
+  ln -sfn "$VAR_DIR/log" "$RUNTIME_DIR/log"
+  ln -sfn "$VAR_DIR/user" "$RUNTIME_DIR/user"
+  ln -sfn "$iso_path" "$RUNTIME_DIR/iso"
+  cp -f "$APP_DIR/iventoy.sh" "$RUNTIME_DIR/iventoy.sh"
+  chmod +x "$RUNTIME_DIR/iventoy.sh" "$APP_DIR/lib/iventoy" 2>/dev/null || true
+}
+
+start_app() {
+  if iventoy_pid >/dev/null; then
+    stop_legacy_proxy
+    return 0
+  fi
+
+  local iso_path
+  if ! iso_path="$(get_iso_path)"; then
+    fail "尚未配置 ISO 镜像目录：请打开 fnOS 应用中心 → **fnOS iVentoy** → 应用设置 → 授权目录，添加存放 ISO 的文件夹（例如 /vol4/1000/public/image），然后启动应用。"
+  fi
+  if [ ! -d "$iso_path" ]; then
+    fail "已授权的 ISO 镜像目录不存在：$iso_path，请检查应用设置中的授权目录。"
+  fi
+
+  stop_legacy_proxy
+  prepare_runtime "$iso_path"
+  log_msg "Starting iVentoy (ISO: $iso_path)"
+  (
+    cd "$RUNTIME_DIR" || exit 1
+    export LD_LIBRARY_PATH="$APP_DIR/lib/lin64"
+    ./iventoy.sh -R start
+  ) >> "$START_LOG" 2>&1
+
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if iventoy_pid >/dev/null; then
+      log_msg "iVentoy started (PID $(iventoy_pid), port 26000)"
+      return 0
+    fi
+    sleep 1
+  done
+
+  fail "iVentoy 启动失败，请查看日志：${VAR_DIR}/log/log.txt 和 ${START_LOG}"
+}
+
+stop_app() {
+  local pid
+  stop_legacy_proxy
+  if pid="$(iventoy_pid)"; then
+    log_msg "Stopping iVentoy (PID $pid)"
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 1
+    done
+    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+  fi
+  rm -f "$PID_FILE"
+  return 0
+}
+
+case "$1" in
+  start)
+    start_app
+    ;;
+  stop)
+    stop_app
+    ;;
+  status)
+    if iventoy_pid >/dev/null; then
+      exit 0
+    fi
+    exit 3
+    ;;
+  *)
+    fail "Unknown command: $1"
+    ;;
+esac

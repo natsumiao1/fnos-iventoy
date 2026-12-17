@@ -1,0 +1,10 @@
+#!/bin/bash
+
+# 用户修改“授权目录”等配置后，如果应用正在运行则重启 iVentoy，
+# 让运行时 iso 软链接指向新授权目录，并重新扫描 ISO。
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -x "$SCRIPT_DIR/main" ] && "$SCRIPT_DIR/main" status >/dev/null 2>&1; then
+  "$SCRIPT_DIR/main" stop >/dev/null 2>&1 || true
+  "$SCRIPT_DIR/main" start
+fi
+exit 0
